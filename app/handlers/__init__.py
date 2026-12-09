@@ -1,1 +1,3 @@
-"""Роутеры бота: business, common, assistant, groups."""
+from . import chat
+
+__all__ = ["chat"]

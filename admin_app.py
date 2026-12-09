@@ -367,7 +367,7 @@ class AdminApp(tk.Tk):
         self.users_table.bind("<<TreeviewSelect>>", self._user_selected)
 
     def _build_activity(self) -> None:
-        self._topbar("Активность", "Последние события архива и удалённых сообщений")
+        self._topbar("Активность", "Последние сообщения диалога с ботом")
         holder = tk.Frame(self.content, bg=self.BG)
         holder.pack(fill="both", expand=True, padx=26, pady=(0, 24))
         outer, card = self._card(holder, 0)

@@ -56,7 +56,7 @@ function Start-Ollama([string]$exe) {
 }
 
 Write-Host ""
-Write-Host "  Utirok - deleted messages archive + local AI"
+Write-Host "  Utirok - local AI chat for Telegram"
 Write-Host "  -------------------------------------------"
 
 if (-not (Test-Ollama)) {

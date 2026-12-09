@@ -5,6 +5,7 @@ import csv
 import json
 import logging
 import re
+import shutil
 import time
 import uuid
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ log = logging.getLogger(__name__)
 
 
 FORMATS: dict[str, dict[str, str]] = {
+    "site": {"ext": ".zip", "mime": "application/zip", "label": "Сайт"},
     "docx": {
         "ext": ".docx",
         "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -43,6 +45,7 @@ FORMATS: dict[str, dict[str, str]] = {
 }
 
 ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("site", ("сайт", "сайтик", "лендинг", "веб-сайт", "вебсайт", "website", "web site", "landing page", "landing")),
     ("pptx", ("pptx", "пптх", "ппт", "powerpoint", "презентац", "слайд")),
     ("xlsx", ("xlsx", "xls", "excel", "эксель", "таблиц")),
     ("pdf", ("pdf", "пдф")),
@@ -59,6 +62,9 @@ FILE_VERBS = re.compile(
     r"скинь|пришли|отправь|нужен|нужна|нужно|хочу|"
     r"make|create|generate|build|prepare|send)\b"
 )
+
+_SITE_ALIASES = next(aliases for fmt, aliases in ALIASES if fmt == "site")
+_PRESENTATION_RE = re.compile(r"(?iu)(презентац|слайд|pptx|пптх|ппт|powerpoint)")
 
 _FILE_COMMAND = re.compile(r"^/?file(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", re.I | re.S)
 
@@ -81,14 +87,21 @@ class GeneratedFile:
             return 0
 
 
+def _alias_match(lowered: str, alias: str) -> bool:
+    if alias.isascii() and alias.isalnum():
+        return re.search(rf"(?<![a-z]){re.escape(alias)}(?![a-z])", lowered) is not None
+    return alias in lowered
+
+
 def detect_format(text: str | None) -> str | None:
     lowered = (text or "").lower().replace("ё", "е")
+    if any(_alias_match(lowered, alias) for alias in _SITE_ALIASES) and not _PRESENTATION_RE.search(lowered):
+        return "site"
     for fmt, aliases in ALIASES:
+        if fmt == "site":
+            continue
         for alias in aliases:
-            if alias.isascii() and alias.isalnum():
-                if re.search(rf"(?<![a-z]){re.escape(alias)}(?![a-z])", lowered):
-                    return fmt
-            elif alias in lowered:
+            if _alias_match(lowered, alias):
                 return fmt
     return None
 
@@ -143,7 +156,9 @@ _SCHEMA_DOC = (
 )
 _SCHEMA_PPTX = (
     '{"title": "Заголовок", "subtitle": "Подзаголовок (можно пустым)", '
-    '"slides": [{"title": "Слайд", "bullets": ["пункт"], "notes": "заметки"}]}'
+    '"accent": "#4f8cff", "cover_query": "english photo query", '
+    '"slides": [{"title": "Слайд", "bullets": ["пункт"], "notes": "заметки", '
+    '"image_query": "english photo query"}]}'
 )
 _SCHEMA_TABLE = (
     '{"title": "Заголовок", "columns": ["Колонка 1", "Колонка 2"], '
@@ -157,7 +172,8 @@ def _system_prompt(fmt: str) -> str:
         schema = _SCHEMA_PPTX
         detail = (
             "Сделай 6–12 слайдов. На каждом 3–6 коротких пунктов, без простыней текста. "
-            "Первый слайд — титульный, последний — выводы."
+            "Первый слайд — титульный, последний — выводы. "
+            "В image_query и cover_query дай 2–4 английских слова для поиска фото по теме."
         )
     elif fmt in {"xlsx", "csv"}:
         schema = _SCHEMA_TABLE
@@ -193,7 +209,7 @@ async def build_spec(prompt: str, fmt: str) -> dict:
         raw = await llm.chat(
             messages,
             temperature=0.4,
-            max_tokens=settings.disc_max_tokens,
+            max_tokens=settings.spec_max_tokens,
             repeat_penalty=1.02,
         )
     except LLMError as exc:
@@ -284,6 +300,9 @@ def _normalize(spec: dict, fmt: str) -> dict:
         return spec
 
     if fmt == "pptx":
+        accent = _as_text(spec.get("accent")).lower()
+        spec["accent"] = accent if re.fullmatch(r"#[0-9a-f]{6}", accent) else "#4f8cff"
+        spec["cover_query"] = _as_text(spec.get("cover_query"))[:120]
         slides = []
         for slide in spec.get("slides") or []:
             if not isinstance(slide, dict):
@@ -294,6 +313,7 @@ def _normalize(spec: dict, fmt: str) -> dict:
                     "title": _as_text(slide.get("title")) or title,
                     "bullets": bullets or [_as_text(slide.get("text"))],
                     "notes": _as_text(slide.get("notes")),
+                    "image_query": _as_text(slide.get("image_query"))[:120],
                 }
             )
         if not slides:
@@ -479,34 +499,169 @@ def _write_pdf(path: Path, spec: dict) -> None:
     doc.build(story)
 
 
-def _write_pptx(path: Path, spec: dict) -> None:
-    from pptx import Presentation
+def _pptx_color(value: str, default: str = "4F8CFF") -> str:
+    value = (value or "").lstrip("#")
+    return value.upper() if re.fullmatch(r"[0-9a-fA-F]{6}", value) else default
+
+
+def _pptx_alpha(shape, opacity: float) -> None:
+    try:
+        from lxml import etree
+        from pptx.oxml.ns import qn
+
+        solid = shape._element.spPr.solidFill
+        color = solid.find(qn("a:srgbClr"))
+        if color is None:
+            return
+        node = etree.SubElement(color, qn("a:alpha"))
+        node.set("val", str(int(max(0.0, min(1.0, opacity)) * 100000)))
+    except Exception:
+        pass
+
+
+def _pptx_box(slide, left, top, width, height, color, opacity: float = 1.0, shape=None):
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches
+
+    kind = shape or MSO_SHAPE.RECTANGLE
+    box = slide.shapes.add_shape(kind, Inches(left), Inches(top), Inches(width), Inches(height))
+    box.fill.solid()
+    box.fill.fore_color.rgb = RGBColor.from_string(color)
+    box.line.fill.background()
+    box.shadow.inherit = False
+    if opacity < 1.0:
+        _pptx_alpha(box, opacity)
+    return box
+
+
+def _pptx_text(slide, value, left, top, width, height, size=18, color="0F172A",
+               bold=False, align=None, font="Arial", spacing=1.12):
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     from pptx.util import Inches, Pt
 
+    box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
+    frame = box.text_frame
+    frame.word_wrap = True
+    frame.margin_left = 0
+    frame.margin_right = 0
+    frame.margin_top = 0
+    frame.margin_bottom = 0
+    frame.vertical_anchor = MSO_ANCHOR.TOP
+    paragraph = frame.paragraphs[0]
+    paragraph.alignment = align or PP_ALIGN.LEFT
+    paragraph.line_spacing = spacing
+    run = paragraph.add_run()
+    run.text = str(value)
+    run.font.name = font
+    run.font.size = Pt(size)
+    run.font.bold = bold
+    run.font.color.rgb = RGBColor.from_string(color)
+    return box
+
+
+def _pptx_bullets(slide, values, left, top, width, height, size=18, color="334155"):
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
+    frame = box.text_frame
+    frame.word_wrap = True
+    frame.margin_left = 0
+    frame.margin_right = 0
+    frame.margin_top = 0
+    frame.margin_bottom = 0
+    frame.vertical_anchor = MSO_ANCHOR.TOP
+    for index, value in enumerate(values[:7]):
+        paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+        paragraph.alignment = PP_ALIGN.LEFT
+        paragraph.line_spacing = 1.15
+        paragraph.space_after = Pt(10)
+        run = paragraph.add_run()
+        run.text = "•  " + str(value)
+        run.font.name = "Arial"
+        run.font.size = Pt(size)
+        run.font.color.rgb = RGBColor.from_string(color)
+    return box
+
+
+def _pptx_picture(slide, path: str | None, left, top, width, height) -> bool:
+    from pptx.util import Inches
+
+    if not path:
+        return False
+    try:
+        slide.shapes.add_picture(path, Inches(left), Inches(top), Inches(width), Inches(height))
+        return True
+    except Exception:
+        return False
+
+
+def _write_pptx(path: Path, spec: dict) -> None:
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    accent = _pptx_color(spec.get("accent", "#4f8cff"))
+    dark = "0B1224"
+    titles = spec.get("slides") or []
+    total = len(titles) + 1
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
-    title_layout = prs.slide_layouts[0]
-    content_layout = prs.slide_layouts[1]
+    blank = prs.slide_layouts[6]
 
-    cover = prs.slides.add_slide(title_layout)
-    cover.shapes.title.text = spec["title"]
-    if len(cover.placeholders) > 1:
-        cover.placeholders[1].text = spec.get("subtitle") or ""
+    cover = prs.slides.add_slide(blank)
+    _pptx_box(cover, 0, 0, 13.333, 7.5, dark)
+    has_cover = _pptx_picture(cover, spec.get("cover_image"), 0, 0, 13.333, 7.5)
+    if has_cover:
+        overlay = _pptx_box(cover, 0, 0, 13.333, 7.5, "040816", 0.58)
+    for left, top, size, opacity in [(-1.1, -1.4, 3.6, 0.16), (11.2, 4.9, 3.4, 0.12)]:
+        circle = _pptx_box(cover, left, top, size, size, accent, opacity, MSO_SHAPE.OVAL)
+    _pptx_box(cover, 0.78, 1.52, 1.25, 0.07, accent)
+    _pptx_text(cover, "ПРЕЗЕНТАЦИЯ", 0.78, 1.16, 6.0, 0.35, 11, accent, True)
+    title = str(spec.get("title") or "")[:120]
+    _pptx_text(cover, title, 0.78, 1.9, 10.6, 2.1, 46 if len(title) < 44 else 38, "FFFFFF", True)
+    subtitle = str(spec.get("subtitle") or "")[:220]
+    if subtitle:
+        _pptx_text(cover, subtitle, 0.78, 4.25, 9.4, 1.4, 20, "D7E1F5")
+    _pptx_text(cover, "Материалы подготовлены автоматически", 0.78, 6.72, 7.0, 0.35, 10, "9AA7C2")
 
-    for item in spec["slides"]:
-        slide = prs.slides.add_slide(content_layout)
-        slide.shapes.title.text = item["title"] or spec["title"]
-        body = slide.placeholders[1].text_frame
-        bullets = item.get("bullets") or [""]
-        body.clear()
-        for index, bullet in enumerate(bullets):
-            paragraph = body.paragraphs[0] if index == 0 else body.add_paragraph()
-            paragraph.text = bullet
-            paragraph.font.size = Pt(20)
-            paragraph.space_after = Pt(8)
-        if item.get("notes"):
-            slide.notes_slide.notes_text_frame.text = item["notes"]
+    for index, item in enumerate(titles):
+        slide = prs.slides.add_slide(blank)
+        _pptx_box(slide, 0, 0, 13.333, 7.5, "F8FAFC")
+        _pptx_box(slide, 0, 0, 0.22, 7.5, accent)
+        _pptx_text(slide, f"{index + 1:02d} / {total:02d}", 0.78, 0.48, 3.0, 0.32, 10, accent, True)
+        slide_title = str(item.get("title") or spec.get("title") or "")[:130]
+        _pptx_text(slide, slide_title, 0.78, 0.86, 5.95, 1.35, 30 if len(slide_title) < 56 else 24, "0F172A", True)
+        _pptx_box(slide, 0.78, 2.16, 0.92, 0.06, accent)
+        bullets = item.get("bullets") or []
+        size = 18 if len(bullets) <= 4 else 16
+        _pptx_bullets(slide, bullets, 0.78, 2.48, 5.95, 4.15, size, "334155")
+        _pptx_box(slide, 6.98, 0.95, 5.58, 5.58, "E2E8F0")
+        if not _pptx_picture(slide, item.get("image_path"), 6.86, 0.83, 5.58, 5.58):
+            _pptx_box(slide, 6.86, 0.83, 5.58, 5.58, accent, 0.13, MSO_SHAPE.ROUNDED_RECTANGLE)
+            _pptx_text(slide, f"{index + 1:02d}", 8.42, 2.55, 2.4, 1.4, 74, accent, True, PP_ALIGN.CENTER)
+            _pptx_text(slide, "Иллюстрация", 8.42, 4.05, 2.4, 0.4, 13, "64748B", False, PP_ALIGN.CENTER)
+        _pptx_box(slide, 0.78, 6.9, 11.78, 0.012, "D8E0EC")
+        _pptx_text(slide, str(spec.get("title") or "")[:64], 0.78, 7.0, 8.0, 0.3, 9, "64748B")
+        _pptx_text(slide, str(index + 2), 11.9, 7.0, 0.65, 0.3, 9, "64748B", False, PP_ALIGN.RIGHT)
+        notes = str(item.get("notes") or "").strip()
+        if notes:
+            slide.notes_slide.notes_text_frame.text = notes
+
+    credits = [str(item) for item in (spec.get("image_credits") or []) if str(item).strip()]
+    if credits:
+        slide = prs.slides.add_slide(blank)
+        _pptx_box(slide, 0, 0, 13.333, 7.5, dark)
+        _pptx_box(slide, 0.78, 1.22, 1.25, 0.07, accent)
+        _pptx_text(slide, "Источники фотографий", 0.78, 1.45, 11.0, 0.9, 34, "FFFFFF", True)
+        lines = "\n".join(f"•  {line[:170]}" for line in credits[:9])
+        _pptx_text(slide, lines, 0.78, 2.55, 11.8, 3.9, 11, "C9D5EA", spacing=1.25)
+        _pptx_text(slide, "Openverse · CC0, Public Domain, CC BY, CC BY-SA", 0.78, 6.7, 10.0, 0.35, 10, "8FA1BD")
 
     prs.save(path)
 
@@ -647,6 +802,46 @@ _BUILDERS = {
 }
 
 
+async def _attach_pptx_images(spec: dict, prompt: str) -> Path | None:
+    if not settings.web_images:
+        return None
+    from . import webimages
+
+    folder = settings.data_dir / "generated" / f"ppt-img-{uuid.uuid4().hex}"
+    slides = spec.get("slides") or []
+    queries = [
+        slide.get("image_query") or f"{prompt} {slide.get('title') or ''}".strip()
+        for slide in slides[:10]
+    ]
+    cover_query = spec.get("cover_query") or prompt
+    try:
+        cover_result, slide_results = await asyncio.gather(
+            webimages.fetch_many(
+                [cover_query], folder, crop=(1600, 900), wide=True, prefix="cover"
+            ),
+            webimages.fetch_many(
+                queries, folder, crop=(1100, 1100), prefix="slide"
+            ),
+        )
+    except Exception:
+        log.exception("DocGen: не удалось скачать фото для презентации")
+        shutil.rmtree(folder, ignore_errors=True)
+        return None
+    cover = cover_result[0] if cover_result else None
+    if cover is not None:
+        spec["cover_image"] = str(cover.path)
+    credits = []
+    for slide, image in zip(slides, slide_results):
+        if image is None:
+            continue
+        slide["image_path"] = str(image.path)
+        credits.append(image.credit)
+    if cover is not None:
+        credits.insert(0, cover.credit)
+    spec["image_credits"] = credits
+    return folder
+
+
 def cleanup(max_age_hours: int = 48) -> None:
     folder = settings.data_dir / "generated"
     if not folder.exists():
@@ -667,11 +862,19 @@ async def generate_file(prompt: str, fmt: str) -> GeneratedFile:
     prompt = strip_format(prompt).strip()
     if not prompt:
         raise DocGenError("не указано, что должно быть в файле")
+    if fmt == "site":
+        from . import sitegen
+
+        return await sitegen.generate_site(prompt)
 
     spec = await build_spec(prompt, fmt)
     folder = settings.data_dir / "generated"
     folder.mkdir(parents=True, exist_ok=True)
     cleanup()
+
+    tmp_dir: Path | None = None
+    if fmt == "pptx":
+        tmp_dir = await _attach_pptx_images(spec, prompt)
 
     filename = _safe_name(spec["title"], FORMATS[fmt]["ext"])
     path = folder / filename
@@ -685,6 +888,9 @@ async def generate_file(prompt: str, fmt: str) -> GeneratedFile:
         except OSError:
             pass
         raise DocGenError(f"не удалось собрать файл: {exc}") from exc
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     size = path.stat().st_size
     caption = (
@@ -696,6 +902,7 @@ async def generate_file(prompt: str, fmt: str) -> GeneratedFile:
 
 def formats_help() -> str:
     rows = [
+        ("site", "многостраничный сайт (ZIP)"),
         ("docx", "Word-документ"),
         ("pdf", "PDF"),
         ("pptx", "презентация PowerPoint"),
