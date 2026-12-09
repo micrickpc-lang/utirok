@@ -1,0 +1,16 @@
+FROM "C:/Users/Micrick/Downloads/Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q4_K.gguf"
+
+TEMPLATE """{{ if .Messages }}{{ range .Messages }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}<|im_start|>assistant
+{{ else }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+<|im_start|>assistant
+{{ end }}"""
+
+PARAMETER num_ctx 16384
+PARAMETER temperature 0.7
+PARAMETER top_p 0.9
+PARAMETER repeat_penalty 1.05
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"

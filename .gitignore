@@ -1,0 +1,28 @@
+# secrets
+.env
+*.session
+*.session-journal
+
+# runtime data
+data/
+logs/
+*.log
+
+# python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# builds
+build/
+dist/
+*.apk
+
+# editors
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini
