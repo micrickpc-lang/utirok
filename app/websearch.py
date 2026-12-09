@@ -165,7 +165,8 @@ async def search(query: str, limit: int = 5) -> list[dict]:
             merged.append(item)
     if not merged:
         return []
-    scored = [item for item in merged if item["score"] > 0]
+    need = 2 if len(tokens) >= 3 else 1
+    scored = [item for item in merged if item["score"] >= need]
     if not scored:
         return []
     scored.sort(

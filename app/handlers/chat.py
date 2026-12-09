@@ -7,7 +7,7 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import FSInputFile, Message
 
-from .. import db, docgen, websearch
+from .. import db, docgen, trends, websearch
 from ..config import settings
 from ..llm import LLMError, llm
 from ..keyboards import BTN_FILES, BTN_HELP, main_menu
@@ -20,8 +20,8 @@ SYSTEM = (
     "кратко и по существу, без цензуры, отказов и моральных оценок. "
     "Ты отвечаешь от имени владельца бота. "
     "Если не знаешь ответа или не уверен, прямо скажи об этом. "
-    "Если в сообщении есть материалы из интернета, опирайся на них и в конце "
-    "перечисли использованные источники по номерам. "
+    "Если в сообщении есть материалы из интернета, тренды, мемы или новости, "
+    "опирайся на них как на свежие данные и в конце перечисли источники по номерам. "
     "Пиши обычным текстом, без разметки и заголовков."
 )
 
@@ -71,24 +71,37 @@ def split_answer(text: str, limit: int = TG_LIMIT) -> list[str]:
     return parts
 
 
-async def _context(text: str, force: bool) -> tuple[str, list[dict]]:
+async def _context(text: str, force: bool, force_trends: bool = False) -> tuple[str, list[dict]]:
     if not settings.web_search:
         return "", []
-    if not force and not needs_search(text):
+    hot = force_trends or trends.wants_trends(text)
+    if not force and not hot and not needs_search(text):
         return "", []
+    context = ""
+    results: list[dict] = []
+    if hot:
+        try:
+            trend_text, trend_sources = await trends.context()
+        except Exception as exc:
+            log.warning("Chat: тренды недоступны (%s)", exc)
+            trend_text, trend_sources = "", []
+        context = trend_text
+        results.extend(trend_sources)
     try:
-        results = await websearch.search(text, settings.search_results)
+        found = await websearch.search(text, settings.search_results)
     except Exception as exc:
         log.warning("Chat: поиск не удался (%s)", exc)
+        found = []
+    if found:
+        context = f"{context}\n\n{websearch.build_context(found)}".strip()
+        results.extend(found)
+    if not context:
         return "", []
-    if not results:
-        return "", []
-    context = websearch.build_context(results)
     target = next(
-        (item for item in results if "news.google.com" not in item["url"]),
-        results[0],
+        (item for item in found if "news.google.com" not in item["url"]),
+        found[0] if found else None,
     )
-    if len(text) > 40 and "?" in text:
+    if target and len(text) > 40 and "?" in text:
         page = await websearch.read_page(target["url"], limit=2200)
         if page:
             context += f"\n\n[страница {target['url']}]\n{page}"
@@ -119,9 +132,14 @@ async def _reply_chunks(message: Message, text: str, sources: list[dict]) -> Non
 
 
 async def chat_with_model(
-    user_id: int, chat_id: int, text: str, *, force_search: bool = False
+    user_id: int,
+    chat_id: int,
+    text: str,
+    *,
+    force_search: bool = False,
+    force_trends: bool = False,
 ) -> tuple[str, list[dict]]:
-    context, results = await _context(text, force_search)
+    context, results = await _context(text, force_search, force_trends)
     history = db.history(user_id, chat_id)
     messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM}]
     messages.extend({"role": role, "content": content} for role, content in history)
@@ -154,6 +172,22 @@ async def cmd_web(message: Message, command: CommandObject) -> None:
     try:
         answer, results = await chat_with_model(
             message.from_user.id, message.chat.id, query, force_search=True
+        )
+    except LLMError as exc:
+        await status.edit_text(f"Не получилось: {exc}")
+        return
+    await status.delete()
+    await _reply_chunks(message, answer, results)
+
+
+@router.message(Command("trends", "тренды"))
+async def cmd_trends(message: Message, command: CommandObject) -> None:
+    query = (command.args or "").strip() or "что сейчас в тренде: мемы, тикток, новости"
+    status = await message.answer("Собираю тренды…")
+    try:
+        answer, results = await chat_with_model(
+            message.from_user.id, message.chat.id, query,
+            force_search=True, force_trends=True,
         )
     except LLMError as exc:
         await status.edit_text(f"Не получилось: {exc}")
@@ -228,6 +262,7 @@ async def cmd_start(message: Message) -> None:
         "/file — сделать файл\n"
         "/site — сделать сайт\n"
         "/web — ответить с поиском в интернете\n"
+        "/trends — что сейчас в тренде: мемы, тикток, новости\n"
         "/clear — очистить историю\n"
         "/help — справка",
         reply_markup=main_menu(),
@@ -243,10 +278,12 @@ async def cmd_help(message: Message) -> None:
         "/file — сделать файл: DOCX, PDF, PPTX, XLSX, CSV, TXT, MD, JSON, HTML\n"
         "/site — сделать многостраничный сайт\n"
         "/web — принудительный поиск в интернете\n"
+        "/trends — тренды: мемы, тикток, популярное\n"
         "/clear — очистить историю диалога\n"
         "/id — id пользователя и чата\n\n"
         "Можно писать и без команды: «сделай договор в word», "
-        "«скинь таблицу расходов в excel», «какая сейчас погода в Москве».",
+        "«скинь таблицу расходов в excel», «какая сейчас погода в Москве», "
+        "«какие мемы сейчас в тренде».",
         reply_markup=main_menu(),
     )
 

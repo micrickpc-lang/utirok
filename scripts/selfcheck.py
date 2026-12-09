@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import db, docgen, websearch
+from app import db, docgen, trends, websearch
 from app.config import settings
 from app.handlers import chat
 from app.llm import LLMError, llm
@@ -62,6 +62,12 @@ def test_db(tmp: Path) -> None:
     assert not chat.needs_search("привет, как дела")
     assert not chat.needs_search("сделай договор аренды")
     print("    поиск включается только для вопросов, ок")
+
+    assert trends.wants_trends("какие мемы сейчас в тренде")
+    assert trends.wants_trends("что сейчас в тиктоке")
+    assert not trends.wants_trends("привет, как дела")
+    assert not trends.wants_trends("сделай договор аренды")
+    print("    тренды определяются по запросу, ок")
 
 
 def test_files(tmp: Path) -> None:
@@ -148,6 +154,10 @@ async def test_web() -> None:
         print(f"    {item['title'][:56]} · {item['url'][:56]}")
     page = await websearch.read_page(results[0]["url"], limit=600)
     print(f"    страница: {len(page)} символов")
+
+    text, sources = await trends.context()
+    print(f"    тренды: {len(text)} символов, {len(sources)} источников")
+    assert text and sources
 
 
 async def test_model() -> bool:

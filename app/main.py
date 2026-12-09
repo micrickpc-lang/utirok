@@ -38,12 +38,13 @@ async def apply_commands(bot: Bot) -> None:
         BotCommand(command="file", description="Сделать файл: DOCX, PDF, PPTX, XLSX"),
         BotCommand(command="site", description="Сделать многостраничный сайт"),
         BotCommand(command="web", description="Ответить с поиском в интернете"),
+        BotCommand(command="trends", description="Тренды: мемы, тикток, новости"),
         BotCommand(command="clear", description="Очистить историю диалога"),
         BotCommand(command="help", description="Помощь"),
     ]
     try:
         await bot.set_my_commands(commands)
-        db.set_setting("commands_version", "5")
+        db.set_setting("commands_version", "6")
         log.info("Команды бота обновлены")
     except Exception as exc:
         log.warning("Не удалось обновить команды бота: %s", exc)
