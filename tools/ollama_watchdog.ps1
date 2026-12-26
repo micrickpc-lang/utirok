@@ -5,7 +5,7 @@ $logDir = Join-Path $root "logs"
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
 $log = Join-Path $logDir "ollama-watchdog.log"
 
-$exe = "C:\Users\Micrick\AppData\Local\Programs\Ollama\ollama.exe"
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
 if (-not (Test-Path $exe)) {
     $cmd = Get-Command ollama -ErrorAction SilentlyContinue
     if ($cmd) { $exe = $cmd.Source } else { exit 1 }
