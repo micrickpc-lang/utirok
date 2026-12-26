@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import shutil
@@ -29,37 +28,6 @@ ROOT = _resolve_root()
 DB = ROOT / "data" / "bot.db"
 LOG_FILE = ROOT / "logs" / "utirok.log"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-
-_ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
-_WCA_ACCENT_POLICY = 19
-_DWMWA_SYSTEMBACKDROP_TYPE = 38
-_DWMSBT_TRANSIENTWINDOW = 3
-
-
-def _apply_native_glass(window: tk.Tk) -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
-
-        class AccentPolicy(ctypes.Structure):
-            _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int),
-                        ("color", ctypes.c_uint), ("animation", ctypes.c_int)]
-
-        class CompositionData(ctypes.Structure):
-            _fields_ = [("attribute", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
-
-        policy = AccentPolicy(_ACCENT_ENABLE_ACRYLICBLURBEHIND, 2, 0xD010141C, 0)
-        data = CompositionData(_WCA_ACCENT_POLICY, ctypes.addressof(policy), ctypes.sizeof(policy))
-        ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
-        backdrop = ctypes.c_int(_DWMSBT_TRANSIENTWINDOW)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, _DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(backdrop), ctypes.sizeof(backdrop)
-        )
-        return True
-    except (AttributeError, OSError):
-        return False
-
 
 def _alive(widget: tk.Misc | None) -> bool:
     try:
@@ -119,26 +87,25 @@ def ollama_exe() -> str | None:
 
 
 class AdminApp(tk.Tk):
-    BG = "#0B0F15"
-    SIDEBAR = "#0E131C"
-    CARD = "#141A24"
-    CARD_ALT = "#181F2B"
-    BORDER = "#253044"
+    BG = "#111414"
+    SIDEBAR = "#171B1B"
+    CARD = "#1C2121"
+    CARD_ALT = "#262D2D"
+    BORDER = "#333D3C"
     TEXT = "#F1F5FA"
-    MUTED = "#8290A6"
-    BLUE = "#3FA8E8"
-    BLUE_SOFT = "#173B55"
+    MUTED = "#ACBAB7"
+    BLUE = "#84D8B3"
+    BLUE_SOFT = "#204337"
     GREEN = "#27C78B"
     RED = "#EF476F"
-    PURPLE = "#8A6BE8"
+    PURPLE = "#D8B879"
 
     def __init__(self) -> None:
         super().__init__()
-        self.title("TG Control Panel — Администрирование")
+        self.title("Utirok · Управление ботом")
         self.geometry("1240x780")
         self.minsize(1040, 650)
         self.configure(bg=self.BG)
-        self._glass = False
         self._selected_user: int | None = None
         self._detail_window: tk.Toplevel | None = None
         self._active_page = "overview"
@@ -151,7 +118,6 @@ class AdminApp(tk.Tk):
         self._log_pos: int | None = None
         self._build_styles()
         self._build_shell()
-        self.after(80, self._enable_glass)
         self.refresh()
 
     def destroy(self) -> None:
@@ -182,16 +148,16 @@ class AdminApp(tk.Tk):
         style.configure("SidebarMuted.TLabel", background=self.SIDEBAR, foreground=self.MUTED, font=("Segoe UI", 8))
         style.configure("Accent.TButton", background=self.BLUE, foreground="#07121C", borderwidth=0,
                         focusthickness=0, padding=(13, 8), font=("Segoe UI", 9, "bold"))
-        style.map("Accent.TButton", background=[("active", "#6EC4F2")])
+        style.map("Accent.TButton", background=[("active", "#A5E9CA")])
         style.configure("Danger.TButton", background="#401B2A", foreground="#FF6684", borderwidth=0,
                         focusthickness=0, padding=(13, 8), font=("Segoe UI", 9, "bold"))
         style.map("Danger.TButton", background=[("active", "#60243A")])
         style.configure("Quiet.TButton", background=self.CARD_ALT, foreground=self.TEXT, borderwidth=0,
                         focusthickness=0, padding=(11, 8), font=("Segoe UI", 9))
-        style.map("Quiet.TButton", background=[("active", "#253044")])
+        style.map("Quiet.TButton", background=[("active", "#333D3C")])
         style.configure("Treeview", background=self.CARD, fieldbackground=self.CARD,
                         foreground=self.TEXT, borderwidth=0, rowheight=36, font=("Segoe UI", 9))
-        style.map("Treeview", background=[("selected", "#23445F")], foreground=[("selected", "#FFFFFF")])
+        style.map("Treeview", background=[("selected", "#235742")], foreground=[("selected", "#FFFFFF")])
         style.configure("Treeview.Heading", background=self.CARD_ALT, foreground=self.MUTED,
                         borderwidth=0, font=("Segoe UI", 8, "bold"))
         style.configure("Vertical.TScrollbar", background=self.CARD_ALT, troughcolor=self.CARD,
@@ -215,38 +181,38 @@ class AdminApp(tk.Tk):
 
         brand = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
         brand.pack(fill="x", pady=(0, 28))
-        tk.Label(brand, text="✈", bg="#1D8AC7", fg="white", font=("Segoe UI", 13, "bold"),
+        tk.Label(brand, text="U", bg=self.BLUE, fg=self.BG, font=("Segoe UI", 13, "bold"),
                  width=2, pady=3).pack(side="left")
-        ttk.Label(brand, text="TG Control Panel", style="SidebarTitle.TLabel").pack(side="left", padx=(9, 0))
-        tk.Label(self.sidebar, text="ЛОКАЛЬНАЯ СИСТЕМА", bg=self.SIDEBAR, fg=self.MUTED,
+        ttk.Label(brand, text="Utirok", style="SidebarTitle.TLabel").pack(side="left", padx=(9, 0))
+        tk.Label(self.sidebar, text="РАБОЧАЯ ОБЛАСТЬ", bg=self.SIDEBAR, fg=self.MUTED,
                  font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 10))
 
         self.nav_buttons: dict[str, tk.Button] = {}
-        nav = [("overview", "▦   Обзор"), ("activity", "▣   Активность"),
-               ("users", "♧   Пользователи"), ("model", "▱   Локальный ИИ")]
+        nav = [("overview", "Обзор"), ("activity", "Активность"),
+               ("users", "Пользователи"), ("model", "Модель Ollama")]
         for key, label in nav:
             button = tk.Button(self.sidebar, text=label, command=lambda k=key: self.show_page(k),
-                               anchor="w", bg=self.SIDEBAR, fg="#9CB2CC", activebackground="#173B55",
-                               activeforeground="#D9F0FF", relief="flat", borderwidth=0,
+                               anchor="w", bg=self.SIDEBAR, fg="#B8C6C1", activebackground="#204337",
+                               activeforeground="#F1FAF5", relief="flat", borderwidth=0,
                                font=("Segoe UI", 10), padx=12, pady=10)
             button.pack(fill="x", pady=2)
             self.nav_buttons[key] = button
         tk.Frame(self.sidebar, bg=self.BORDER, height=1).pack(fill="x", pady=20)
         tk.Label(self.sidebar, text="СИСТЕМА", bg=self.SIDEBAR, fg=self.MUTED,
                  font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 10))
-        settings = tk.Button(self.sidebar, text="⚙   Настройки", command=lambda: self.show_page("settings"),
-                             anchor="w", bg=self.SIDEBAR, fg="#9CB2CC", activebackground="#173B55",
-                             activeforeground="#D9F0FF", relief="flat", borderwidth=0,
+        settings = tk.Button(self.sidebar, text="Настройки", command=lambda: self.show_page("settings"),
+                             anchor="w", bg=self.SIDEBAR, fg="#B8C6C1", activebackground="#204337",
+                             activeforeground="#F1FAF5", relief="flat", borderwidth=0,
                              font=("Segoe UI", 10), padx=12, pady=10)
         settings.pack(fill="x", pady=2)
         self.nav_buttons["settings"] = settings
 
         footer = tk.Frame(self.sidebar, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
         footer.pack(side="bottom", fill="x", pady=(20, 0))
-        self.footer_bot = tk.Label(footer, text="Telegram-бот     ● Проверка", bg=self.CARD, fg="#86A3C1",
+        self.footer_bot = tk.Label(footer, text="Telegram-бот     ● Проверка", bg=self.CARD, fg="#A7B9B2",
                                    anchor="w", font=("Segoe UI", 8), padx=10, pady=7)
         self.footer_bot.pack(fill="x")
-        self.footer_model = tk.Label(footer, text="ИИ-движок        ● Проверка", bg=self.CARD, fg="#86A3C1",
+        self.footer_model = tk.Label(footer, text="ИИ-движок        ● Проверка", bg=self.CARD, fg="#A7B9B2",
                                      anchor="w", font=("Segoe UI", 8), padx=10, pady=8)
         self.footer_model.pack(fill="x")
 
@@ -261,7 +227,7 @@ class AdminApp(tk.Tk):
         left.pack(side="left")
         tk.Label(left, text=title, bg=self.BG, fg=self.TEXT, font=("Segoe UI", 21, "bold")).pack(anchor="w")
         tk.Label(left, text=subtitle, bg=self.BG, fg=self.MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 0))
-        self.clock = tk.Label(top, text="", bg=self.CARD, fg="#AFC2D8", font=("Cascadia Mono", 9), padx=12, pady=8)
+        self.clock = tk.Label(top, text="", bg=self.CARD, fg="#BECBC4", font=("Cascadia Mono", 9), padx=12, pady=8)
         self.clock.pack(side="right", pady=3)
         return top
 
@@ -285,7 +251,7 @@ class AdminApp(tk.Tk):
         self.bot_state = tk.Label(bot_card, text="Проверка…", bg=self.CARD, fg=self.MUTED, font=("Cascadia Mono", 9))
         self.bot_state.pack(anchor="w", pady=(4, 0))
         tk.Frame(bot_card, bg=self.BORDER, height=1).pack(fill="x", pady=14)
-        self.bot_meta = tk.Label(bot_card, text="Long Polling  ·  MTProto", bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 9))
+        self.bot_meta = tk.Label(bot_card, text="Telegram Bot API", bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 9))
         self.bot_meta.pack(anchor="w")
         self._button_row(bot_card)
 
@@ -316,14 +282,14 @@ class AdminApp(tk.Tk):
             tk.Label(card, text=title, bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 9)).pack(anchor="w")
             value = tk.Label(card, text="—", bg=self.CARD, fg=self.TEXT, font=("Segoe UI", 23, "bold"))
             value.pack(anchor="w", pady=(8, 0))
-            tk.Label(card, text="локальные данные", bg=self.CARD, fg=accent, font=("Segoe UI", 8)).pack(anchor="w")
+            tk.Label(card, text="из локальной базы", bg=self.CARD, fg=accent, font=("Segoe UI", 8)).pack(anchor="w")
             self.metric_labels[key] = value
 
         activity_outer, activity_card = self._card(page, 0)
         activity_outer.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(0, 12))
         activity_header = tk.Frame(activity_card, bg=self.CARD, padx=14, pady=12)
         activity_header.pack(fill="x")
-        tk.Label(activity_header, text="Мониторинг активности", bg=self.CARD, fg=self.TEXT,
+        tk.Label(activity_header, text="Последние события", bg=self.CARD, fg=self.TEXT,
                  font=("Segoe UI", 11, "bold")).pack(side="left")
         tk.Label(activity_header, text="●", bg=self.CARD, fg=self.GREEN, font=("Segoe UI", 10)).pack(side="left", padx=7)
         ttk.Button(activity_header, text="Все", style="Quiet.TButton", command=lambda: self.show_page("activity")).pack(side="right")
@@ -342,7 +308,7 @@ class AdminApp(tk.Tk):
         console_outer.grid(row=3, column=0, columnspan=2, sticky="ew")
         header = tk.Frame(console_card, bg=self.CARD, padx=14, pady=8)
         header.pack(fill="x")
-        tk.Label(header, text="▹  Консоль сервера (utirok.log)", bg=self.CARD, fg="#9CB2CC", font=("Cascadia Mono", 9)).pack(side="left")
+        tk.Label(header, text="Журнал · utirok.log", bg=self.CARD, fg="#B8C6C1", font=("Cascadia Mono", 9)).pack(side="left")
         ttk.Button(header, text="Очистить", style="Quiet.TButton", command=self._clear_console).pack(side="right")
         self.console = tk.Text(console_card, height=6, bg="#0A0D12", fg="#A9BED5", insertbackground=self.TEXT,
                                relief="flat", borderwidth=0, font=("Cascadia Mono", 8), padx=12, pady=8)
@@ -453,7 +419,7 @@ class AdminApp(tk.Tk):
             child.destroy()
         for key, button in self.nav_buttons.items():
             button.configure(bg=self.BLUE_SOFT if key == page else self.SIDEBAR,
-                             fg="#D9F0FF" if key == page else "#9CB2CC")
+                             fg="#F1FAF5" if key == page else "#B8C6C1")
         if page == "overview":
             self._build_overview()
         elif page == "users":
@@ -465,9 +431,6 @@ class AdminApp(tk.Tk):
         else:
             self._build_settings()
         self.refresh()
-
-    def _enable_glass(self) -> None:
-        self._glass = _apply_native_glass(self)
 
     def _hidden_startup(self) -> subprocess.STARTUPINFO:
         startup = subprocess.STARTUPINFO()
@@ -820,7 +783,6 @@ class AdminApp(tk.Tk):
         detail.title(f"Пользователь · {user['full_name'] or user_id}")
         detail.geometry("760x620")
         detail.configure(bg=self.BG)
-        self._enable_child_glass(detail)
         body = tk.Frame(detail, bg=self.CARD)
         body.pack(fill="both", expand=True, padx=18, pady=18)
         text = tk.Text(body, bg=self.CARD, fg=self.TEXT, relief="flat", borderwidth=0,
@@ -849,9 +811,6 @@ class AdminApp(tk.Tk):
         lines += ["", "RECENT DELETED RECORDS"] + [f"• {_time(row['deleted_at'])} · {row['sender_name'] or 'Unknown'} · {row['kind']}: {_short(row['text'], 220)}" for row in recent]
         text.insert("1.0", "\n".join(lines))
         text.configure(state="disabled")
-
-    def _enable_child_glass(self, child: tk.Toplevel) -> None:
-        self.after(60, lambda: _apply_native_glass(child))
 
     @staticmethod
     def _reachable(url: str) -> bool:
