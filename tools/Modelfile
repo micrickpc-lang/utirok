@@ -1,4 +1,4 @@
-FROM "C:/Users/Micrick/Downloads/Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q4_K.gguf"
+FROM ./model.gguf
 
 TEMPLATE """{{ if .Messages }}{{ range .Messages }}<|im_start|>{{ .Role }}
 {{ .Content }}<|im_end|>

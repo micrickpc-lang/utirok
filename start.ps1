@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$OLLAMA_EXE = "C:\Users\Micrick\AppData\Local\Programs\Ollama\ollama.exe"
+$OLLAMA_EXE = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
 $RESTART_DELAY = 5
 $LOG_DIR = Join-Path $root "logs"
 New-Item -ItemType Directory -Force -Path $LOG_DIR | Out-Null
@@ -88,6 +88,9 @@ if ((Get-OllamaTags) -notmatch [regex]::Escape($model.Split(":")[0])) {
     $gguf = ""
     if ($fromLine) {
         $gguf = ($fromLine.Line -replace '^FROM\s+', "").Trim().Trim('"')
+    }
+    if ($gguf -and -not [System.IO.Path]::IsPathRooted($gguf)) {
+        $gguf = Join-Path (Join-Path $root "tools") $gguf
     }
     if ($gguf -and -not (Test-Path $gguf)) {
         Write-Host "Model '$model' is not imported and GGUF file was not found:"
